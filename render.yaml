@@ -1,0 +1,34 @@
+services:
+  - type: worker
+    name: cherryvc
+    runtime: docker
+    plan: starter
+    envVars:
+      - key: API_ID
+        sync: false
+      - key: API_HASH
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: START_IMG
+        sync: false
+      - key: SUPPORT_LINK
+        sync: false
+      - key: UPDATE_LINK
+        sync: false
+      - key: OWNER_LINK
+        sync: false
+      - key: DEVELOPER_LINK
+        sync: false
+      - key: SESSION_1
+        sync: false
+      - key: SESSION_2
+        sync: false
+      - key: SESSION_3
+        sync: false
+      - key: SESSION_4
+        sync: false
+      - key: SESSION_5
+        sync: false

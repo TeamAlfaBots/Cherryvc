@@ -1,0 +1,250 @@
+import asyncio
+import json
+import logging
+import os
+
+from pyrogram import Client, filters, idle
+from pyrogram.errors import MessageNotModified
+from pyrogram.types import InlineKeyboardButton as B, InlineKeyboardMarkup as M
+
+import config
+from session import Pool, ensure_silence
+
+logging.basicConfig(level=logging.INFO)
+
+bot = Client("cherryVc", api_id=config.API_ID, api_hash=config.API_HASH,
+             bot_token=config.BOT_TOKEN, in_memory=True)
+pool = Pool(config.SESSIONS)
+
+# ---------------- Sudo storage ----------------
+SUDO_FILE = "sudo.json"
+
+
+def load_sudo() -> set:
+    try:
+        with open(SUDO_FILE) as f:
+            return set(json.load(f))
+    except Exception:
+        return set()
+
+
+def save_sudo(s: set):
+    with open(SUDO_FILE, "w") as f:
+        json.dump(list(s), f)
+
+
+SUDO = load_sudo()
+
+
+def is_sudo(uid: int) -> bool:
+    return uid == config.OWNER_ID or uid in SUDO
+
+
+def sudo_only(fn):
+    async def w(c, m):
+        if not m.from_user or not is_sudo(m.from_user.id):
+            return await m.reply_text("❌ Ye command sirf owner ya sudo users ke liye hai.")
+        await fn(c, m)
+    return w
+
+
+# ---------------- Texts & keyboards ----------------
+HOME = ("🍒 **Welcome {name}!**\n\n"
+        "Main **cherryVc** hoon — apne personal group ke VC ko hamesha ON rakhne wala bot.\n"
+        "5 session ID VC mein active rehte hain.\n\n"
+        "Neeche buttons se help dekho 👇")
+
+HELP = "📖 **Help & Commands**\n\nKoi menu chuno:"
+
+TRIGGER = ("⚡ **Trigger Menu**\n\n"
+           "`/join <group link>` — 5 sessions group join karenge\n"
+           "`/joinvc <group link / chat id>` — 5 sessions VC join karenge\n"
+           "`/autotrigger <group link / chat id>` — VC on hote hi 5 sessions auto join\n"
+           "`/untrigger <group link / chat id>` — auto trigger band")
+
+LEAVE = ("🚪 **Leave Menu**\n\n"
+         "`/leave <group link / chat id>` — sab sessions group leave karenge\n"
+         "`/vcleave <group link / chat id>` — sab sessions VC leave karenge")
+
+SUDO_T = ("👑 **Sudo Menu** (Owner/Sudo only)\n\n"
+          "`/adsudo <reply / user id>` — sudo add\n"
+          "`/rmsudo <reply / user id>` — sudo remove")
+
+ACTIVE_T = "📊 **Active Menu**\n\n`/active` — kitne sessions active hain dikhayega"
+
+
+def home_kb():
+    return M([
+        [B("Support", url=config.SUPPORT_LINK), B("Update", url=config.UPDATE_LINK)],
+        [B("Help & Commands", callback_data="help")],
+        [B("Owner", url=config.OWNER_LINK), B("Developer", url=config.DEVELOPER_LINK)],
+    ])
+
+
+def help_kb():
+    return M([
+        [B("Trigger", callback_data="trigger"), B("Leave", callback_data="leave")],
+        [B("Sudo", callback_data="sudo"), B("Active", callback_data="active")],
+        [B("⬅ Back", callback_data="home"), B("Close", callback_data="close")],
+    ])
+
+
+def sub_kb():
+    return M([[B("⬅ Back", callback_data="help"), B("Close", callback_data="close")]])
+
+
+PAGES = {
+    "home": (HOME, home_kb),
+    "help": (HELP, help_kb),
+    "trigger": (TRIGGER, sub_kb),
+    "leave": (LEAVE, sub_kb),
+    "sudo": (SUDO_T, sub_kb),
+    "active": (ACTIVE_T, sub_kb),
+}
+
+
+# ---------------- Handlers ----------------
+@bot.on_message(filters.command("start"))
+async def start(_, m):
+    cap = HOME.format(name=m.from_user.first_name if m.from_user else "")
+    if config.START_IMG:
+        await m.reply_photo(config.START_IMG, caption=cap, reply_markup=home_kb())
+    else:
+        await m.reply_text(cap, reply_markup=home_kb())
+
+
+@bot.on_callback_query()
+async def callbacks(_, q):
+    d = q.data
+    if d == "close":
+        return await q.message.delete()
+    if d not in PAGES:
+        return await q.answer()
+    text, kb = PAGES[d]
+    text = text.format(name=q.from_user.first_name) if d == "home" else text
+    try:
+        if q.message.photo:
+            await q.message.edit_caption(text, reply_markup=kb())
+        else:
+            await q.message.edit_text(text, reply_markup=kb())
+    except MessageNotModified:
+        pass
+    await q.answer()
+
+
+def parse_target(m):
+    t = m.command[1].strip()
+    return int(t) if t.lstrip("-").isdigit() else t
+
+
+async def run(m, fn, working):
+    if len(m.command) < 2:
+        return await m.reply_text(f"Usage: `/{m.command[0]} <group link / chat id>`")
+    msg = await m.reply_text(working)
+    res = await fn(parse_target(m))
+    await msg.edit_text("\n".join(res))
+
+
+@bot.on_message(filters.command("join"))
+@sudo_only
+async def join_cmd(_, m):
+    await run(m, pool.join_all, "⏳ Sessions group join kar rahe hain...")
+
+
+@bot.on_message(filters.command("joinvc"))
+@sudo_only
+async def joinvc_cmd(_, m):
+    await run(m, pool.joinvc_all, "⏳ Sessions VC join kar rahe hain...")
+
+
+@bot.on_message(filters.command("autotrigger"))
+@sudo_only
+async def autotrigger_cmd(_, m):
+    if len(m.command) < 2:
+        return await m.reply_text("Usage: `/autotrigger <group link / chat id>`")
+    cid = await pool.add_watch(parse_target(m))
+    if cid is None:
+        return await m.reply_text("❌ Group nahi mila. Sessions group mein hone chahiye.")
+    await m.reply_text(f"✅ Auto trigger ON: `{cid}`\nVC start hote hi 5 sessions join ho jayenge.")
+
+
+@bot.on_message(filters.command("untrigger"))
+@sudo_only
+async def untrigger_cmd(_, m):
+    if len(m.command) < 2:
+        return await m.reply_text("Usage: `/untrigger <group link / chat id>`")
+    cid = await pool.remove_watch(parse_target(m))
+    if cid is None:
+        return await m.reply_text("❌ Group nahi mila.")
+    await m.reply_text(f"✅ Auto trigger OFF: `{cid}`")
+
+
+@bot.on_message(filters.command("leave"))
+@sudo_only
+async def leave_cmd(_, m):
+    await run(m, pool.leave_all, "⏳ Sessions group leave kar rahe hain...")
+
+
+@bot.on_message(filters.command("vcleave"))
+@sudo_only
+async def vcleave_cmd(_, m):
+    await run(m, pool.leavevc_all, "⏳ Sessions VC leave kar rahe hain...")
+
+
+@bot.on_message(filters.command("active"))
+@sudo_only
+async def active_cmd(_, m):
+    lines = [f"📊 **Sessions:** {len(pool.alive())}/{len(pool.users)} active",
+             f"🔔 Auto trigger groups: {len(pool.watch)}\n"]
+    for u in pool.users:
+        st = "🟢" if u.ok else "🔴"
+        lines.append(f"{st} #{u.idx} {u.name} — VC: {len(u.vcs)}")
+    await m.reply_text("\n".join(lines))
+
+
+def get_uid(m):
+    if m.reply_to_message and m.reply_to_message.from_user:
+        return m.reply_to_message.from_user.id
+    if len(m.command) > 1 and m.command[1].lstrip("-").isdigit():
+        return int(m.command[1])
+    return None
+
+
+@bot.on_message(filters.command("adsudo"))
+async def adsudo(_, m):
+    if not m.from_user or m.from_user.id != config.OWNER_ID:
+        return await m.reply_text("❌ Sirf owner sudo add kar sakta hai.")
+    uid = get_uid(m)
+    if not uid:
+        return await m.reply_text("Usage: reply karo ya `/adsudo <user id>`")
+    SUDO.add(uid)
+    save_sudo(SUDO)
+    await m.reply_text(f"✅ `{uid}` ab sudo hai.")
+
+
+@bot.on_message(filters.command("rmsudo"))
+async def rmsudo(_, m):
+    if not m.from_user or m.from_user.id != config.OWNER_ID:
+        return await m.reply_text("❌ Sirf owner sudo remove kar sakta hai.")
+    uid = get_uid(m)
+    if not uid:
+        return await m.reply_text("Usage: reply karo ya `/rmsudo <user id>`")
+    SUDO.discard(uid)
+    save_sudo(SUDO)
+    await m.reply_text(f"✅ `{uid}` sudo se hata diya.")
+
+
+async def main():
+    ensure_silence()
+    await bot.start()
+    async def _notify(text):
+        if config.OWNER_ID:
+            await bot.send_message(config.OWNER_ID, text)
+    pool.notify = _notify
+    await pool.start()
+    logging.info("cherryVc started")
+    await idle()
+
+
+if __name__ == "__main__":
+    asyncio.get_event_loop().run_until_complete(main())
