@@ -26,3 +26,6 @@ PORT = int(os.getenv("PORT", "8080"))
 # Render apne aap RENDER_EXTERNAL_URL deta hai; chaho to PING_URL se override karo
 PING_URL = os.getenv("PING_URL") or os.getenv("RENDER_EXTERNAL_URL", "")
 PING_INTERVAL = int(os.getenv("PING_INTERVAL", "600"))  # seconds (10 min)
+
+# autotrigger watcher kitne second mein VC check kare
+WATCH_INTERVAL = int(os.getenv("WATCH_INTERVAL", "5"))
