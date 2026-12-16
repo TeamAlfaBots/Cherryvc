@@ -70,17 +70,19 @@ class Userbot:
         self.vcs.discard(m.chat.id)
 
     def _hook_stream_end(self):
-        # Audio khatam ho to dobara play (best effort)
-        try:
-            from pytgcalls import filters as fl
+        # Audio khatam ho to dobara play (filter ke bina, type check se)
+        async def _ended(_, update):
+            try:
+                if type(update).__name__ not in ("StreamEnded", "StreamAudioEnded", "StreamVideoEnded"):
+                    return
+                cid = getattr(update, "chat_id", None)
+                if cid in self.vcs:
+                    await self.call.play(cid, _stream())
+            except Exception as e:
+                log.warning("replay fail: %s", e)
 
-            @self.call.on_update(fl.stream_end)
-            async def _ended(_, update):
-                if update.chat_id in self.vcs:
-                    try:
-                        await self.call.play(update.chat_id, _stream())
-                    except Exception as e:
-                        log.warning("replay fail: %s", e)
+        try:
+            self.call.on_update()(_ended)
         except Exception as e:
             log.warning("stream_end hook skip: %s", e)
 
@@ -227,3 +229,4 @@ class Pool:
 
     async def leavevc_all(self, t):
         return await self._all("leave_vc", t)
+        
