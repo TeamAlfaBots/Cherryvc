@@ -43,9 +43,17 @@ def is_sudo(uid: int) -> bool:
 
 def sudo_only(fn):
     async def w(c, m):
-        if not m.from_user or not is_sudo(m.from_user.id):
-            return await m.reply_text("❌ Ye command sirf owner ya sudo users ke liye hai.")
-        await fn(c, m)
+        uid = m.from_user.id if m.from_user else 0
+        if not is_sudo(uid):
+            logging.info("Denied /%s from %s", m.command[0], uid)
+            return await m.reply_text(
+                f"❌ Ye command sirf owner ya sudo users ke liye hai.\nTumhari ID: `{uid}`")
+        logging.info("/%s by %s", m.command[0], uid)
+        try:
+            await fn(c, m)
+        except Exception as e:
+            logging.exception("Command error")
+            await m.reply_text(f"⚠️ Error: `{type(e).__name__}: {str(e)[:150]}`")
     return w
 
 
@@ -166,7 +174,7 @@ async def autotrigger_cmd(_, m):
     cid = await pool.add_watch(parse_target(m))
     if cid is None:
         return await m.reply_text("❌ Group nahi mila. Sessions group mein hone chahiye.")
-    await m.reply_text(f"✅ Auto trigger ON: `{cid}`\nVC start hote hi 5 sessions join ho jayenge.")
+    await m.reply_text(f"✅ Auto trigger ON: `{cid}`\nVC start hote hi (ya VC pehle se ON hai to ~5 sec mein) 5 sessions join ho jayenge.")
 
 
 @bot.on_message(filters.command("untrigger"))
@@ -197,6 +205,9 @@ async def vcleave_cmd(_, m):
 async def active_cmd(_, m):
     lines = [f"📊 **Sessions:** {len(pool.alive())}/{len(pool.users)} active",
              f"🔔 Auto trigger groups: {len(pool.watch)}\n"]
+    ids = [u.uid for u in pool.alive()]
+    if len(set(ids)) < len(ids):
+        lines.append("⚠️ Kuch sessions ek hi account ke hain! 5 alag account ki string session chahiye.\n")
     for u in pool.users:
         st = "🟢" if u.ok else "🔴"
         lines.append(f"{st} #{u.idx} {u.name} — VC: {len(u.vcs)}")
@@ -268,8 +279,8 @@ async def self_ping():
 
 
 async def main():
-    ensure_silence()
-    runner = await start_web()
+    runner = await start_web()  # pehle port khulna chahiye (Render)
+    await asyncio.get_event_loop().run_in_executor(None, ensure_silence)
     ping_task = asyncio.create_task(self_ping())
     await bot.start()
     async def _notify(text):
@@ -285,3 +296,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.get_event_loop().run_until_complete(main())
+  
