@@ -3,6 +3,7 @@ import json
 import logging
 import os
 
+from aiohttp import ClientSession, ClientTimeout, web
 from pyrogram import Client, filters, idle
 from pyrogram.errors import MessageNotModified
 from pyrogram.types import InlineKeyboardButton as B, InlineKeyboardMarkup as M
@@ -234,8 +235,42 @@ async def rmsudo(_, m):
     await m.reply_text(f"✅ `{uid}` sudo se hata diya.")
 
 
+# ---------------- Keep-alive / Ping system ----------------
+async def _pong(_):
+    return web.Response(text="🍒 cherryVc is alive")
+
+
+async def start_web():
+    app = web.Application()
+    app.router.add_get("/", _pong)
+    app.router.add_get("/ping", _pong)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", config.PORT).start()
+    logging.info("Ping server port %s par chal raha hai", config.PORT)
+    return runner
+
+
+async def self_ping():
+    """Har PING_INTERVAL second par apne hi URL ko ping karta hai."""
+    if not config.PING_URL:
+        logging.warning("PING_URL / RENDER_EXTERNAL_URL set nahi hai - self ping band")
+        return
+    url = config.PING_URL.rstrip("/") + "/ping"
+    async with ClientSession(timeout=ClientTimeout(total=20)) as s:
+        while True:
+            await asyncio.sleep(config.PING_INTERVAL)
+            try:
+                async with s.get(url) as r:
+                    logging.info("Self ping %s -> %s", url, r.status)
+            except Exception as e:
+                logging.warning("Self ping fail: %s", e)
+
+
 async def main():
     ensure_silence()
+    runner = await start_web()
+    ping_task = asyncio.create_task(self_ping())
     await bot.start()
     async def _notify(text):
         if config.OWNER_ID:
@@ -244,6 +279,8 @@ async def main():
     await pool.start()
     logging.info("cherryVc started")
     await idle()
+    ping_task.cancel()
+    await runner.cleanup()
 
 
 if __name__ == "__main__":
