@@ -57,6 +57,25 @@ def sudo_only(fn):
     return w
 
 
+ASSETS = "assets"
+
+
+def find_track(name: str):
+    name = os.path.basename(name)  # path traversal se bachav
+    for cand in (name, name + ".mp3"):
+        p = os.path.join(ASSETS, cand)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def list_tracks():
+    try:
+        return sorted(f for f in os.listdir(ASSETS) if not f.startswith("."))
+    except Exception:
+        return []
+
+
 # ---------------- Texts & keyboards ----------------
 HOME = ("🍒 **Welcome {name}!**\n\n"
         "Main **cherryVc** hoon — apne personal group ke VC ko hamesha ON rakhne wala bot.\n"
@@ -79,6 +98,12 @@ SUDO_T = ("👑 **Sudo Menu** (Owner/Sudo only)\n\n"
           "`/adsudo <reply / user id>` — sudo add\n"
           "`/rmsudo <reply / user id>` — sudo remove")
 
+STREAM_T = ("🎵 **Stream Menu**\n\n"
+            "`/stream <track> <chat id / link> <session no>`\n"
+            "Example: `/stream s1 -1001234567890 2`\n"
+            "assets folder ki `s1.mp3` sirf **session 2** se VC mein play hogi.\n\n"
+            "`/stopstream <chat id / link> <session no>` — stream band, session VC mein silent rahega")
+
 ACTIVE_T = "📊 **Active Menu**\n\n`/active` — kitne sessions active hain dikhayega"
 
 
@@ -94,6 +119,7 @@ def help_kb():
     return M([
         [B("Trigger", callback_data="trigger"), B("Leave", callback_data="leave")],
         [B("Sudo", callback_data="sudo"), B("Active", callback_data="active")],
+        [B("Stream", callback_data="stream")],
         [B("⬅ Back", callback_data="home"), B("Close", callback_data="close")],
     ])
 
@@ -109,6 +135,7 @@ PAGES = {
     "leave": (LEAVE, sub_kb),
     "sudo": (SUDO_T, sub_kb),
     "active": (ACTIVE_T, sub_kb),
+    "stream": (STREAM_T, sub_kb),
 }
 
 
@@ -164,6 +191,54 @@ async def join_cmd(_, m):
 @sudo_only
 async def joinvc_cmd(_, m):
     await run(m, pool.joinvc_all, "⏳ Sessions VC join kar rahe hain...")
+
+
+def pick_session(m, idx: int):
+    if not idx.isdigit() or not (1 <= int(idx) <= len(pool.users)):
+        return None, f"❌ Session no 1 se {len(pool.users)} ke beech do."
+    u = pool.users[int(idx) - 1]
+    if not u.ok:
+        return None, f"❌ Session #{u.idx} active nahi hai."
+    return u, None
+
+
+@bot.on_message(filters.command(["stream", "stram"]))
+@sudo_only
+async def stream_cmd(_, m):
+    if len(m.command) < 4:
+        tr = ", ".join(list_tracks()) or "(assets khali hai)"
+        return await m.reply_text(
+            "Usage: `/stream <track> <chat id / link> <session no>`\n"
+            "Example: `/stream s1 -1001234567890 2`\n\n"
+            f"Tracks: {tr}")
+    track, target, idx = m.command[1], m.command[2], m.command[3]
+    path = find_track(track)
+    if not path:
+        return await m.reply_text(f"❌ `{track}` assets mein nahi mila.\nTracks: " + (", ".join(list_tracks()) or "koi nahi"))
+    u, err = pick_session(m, idx)
+    if err:
+        return await m.reply_text(err)
+    target = int(target) if target.lstrip("-").isdigit() else target
+    msg = await m.reply_text(f"⏳ Session #{u.idx} se `{os.path.basename(path)}` play ho raha hai...")
+    try:
+        res = await asyncio.wait_for(u.stream(target, path), 25)
+    except asyncio.TimeoutError:
+        res = u._tag(False, "Timeout (25s)")
+    await msg.edit_text(res)
+
+
+@bot.on_message(filters.command("stopstream"))
+@sudo_only
+async def stopstream_cmd(_, m):
+    if len(m.command) < 3:
+        return await m.reply_text("Usage: `/stopstream <chat id / link> <session no>`")
+    u, err = pick_session(m, m.command[2])
+    if err:
+        return await m.reply_text(err)
+    t = m.command[1]
+    t = int(t) if t.lstrip("-").isdigit() else t
+    res = await u.join_vc(t)  # silent audio par wapas
+    await m.reply_text(res.replace("VC joined", "Stream band, silent mode"))
 
 
 @bot.on_message(filters.command("autotrigger"))
