@@ -152,6 +152,16 @@ class Userbot:
         except Exception as e:
             return self._tag(False, f"{type(e).__name__}: {str(e)[:60]}")
 
+    async def stream(self, target, path: str):
+        """Ek hi session se assets ki file VC mein play karta hai."""
+        try:
+            cid = await self.resolve(target)
+            await self.call.play(cid, MediaStream(path, video_flags=MediaStream.Flags.IGNORE))
+            self.vcs.add(cid)
+            return self._tag(True, f"Streaming: {os.path.basename(path)}")
+        except Exception as e:
+            return self._tag(False, f"{type(e).__name__}: {str(e)[:60]}")
+
     async def leave_vc(self, target):
         try:
             cid = await self.resolve(target)
