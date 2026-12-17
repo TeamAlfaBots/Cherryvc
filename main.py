@@ -62,8 +62,9 @@ ASSETS = "assets"
 
 def find_track(name: str):
     name = os.path.basename(name)  # path traversal se bachav
-    for cand in (name, name + ".mp3"):
-        p = os.path.join(ASSETS, cand)
+    exts = ("", ".mp3", ".m4a", ".ogg", ".wav", ".opus", ".flac", ".aac", ".webm")
+    for ext in exts:
+        p = os.path.join(ASSETS, name + ext)
         if os.path.isfile(p):
             return p
     return None
